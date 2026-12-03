@@ -170,42 +170,6 @@ function drawLegend() {
   }
 }
 
-// Click a glowing dot for crash details, or a line for the bike facility
-function onMapClick(e) {
-  let nearest = null, best = 12;   // pixel search radius
-  for (const c of crashes) {
-    const pos = latLngToPixel(c.lat, c.lng);
-    const d = dist(pos.x, pos.y, e.point.x, e.point.y);
-    if (d < best) { best = d; nearest = c; }
-  }
-  if (nearest) {
-    const p = nearest.props;
-    const here = crashes.filter(c => c.lat === nearest.lat && c.lng === nearest.lng).length;
-    let html = `<b>${p.OCC_DOW}, ${p.OCC_MONTH} ${p.OCC_YEAR}</b> at ${p.OCC_HOUR}:00<br>` +
-               `${p.NEIGHBOURHOOD_158}<br>` +
-               `Injuries: ${p.INJURY_COLLISIONS === 'YES' ? 'yes' : 'no'}` +
-               (p.AUTOMOBILE === 'YES' ? ' · vehicle involved' : '');
-    if (p.STREET_NAME) {
-      html += `<br><br>${p.STREET_NAME}: ${p.INFRA_HIGHORDER} (installed ${p.INSTALLED})`;
-    }
-    if (here > 1) html += `<br><i>${here} collisions recorded at this spot</i>`;
-    new maplibregl.Popup().setLngLat([nearest.lng, nearest.lat]).setHTML(html).addTo(myMap);
-    return;
-  }
-
-  if (!myMap.getLayer('bikeNetwork')) return;
-  const hits = myMap.queryRenderedFeatures(
-    [[e.point.x - 4, e.point.y - 4], [e.point.x + 4, e.point.y + 4]], { layers: ['bikeNetwork'] });
-  if (hits.length) {
-    const p = hits[0].properties;
-    new maplibregl.Popup().setLngLat(e.lngLat).setHTML(
-      `<b>${p.STREET_NAME}</b><br>${p.FROM_STREET} to ${p.TO_STREET}<br>` +
-      `${p.INFRA_HIGHORDER}<br>Installed ${p.INSTALLED}` +
-      (p.UPGRADED && p.UPGRADED !== 'null' && p.UPGRADED > 1 ? `, upgraded ${p.UPGRADED}` : '')
-    ).addTo(myMap);
-  }
-}
-
 function windowResized() {
   resizeCanvas(windowWidth, windowHeight);
   redraw();

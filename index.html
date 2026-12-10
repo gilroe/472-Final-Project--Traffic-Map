@@ -15,6 +15,58 @@
                background: rgba(0, 0, 0, 0.6); color: white; padding: 8px 14px; border-radius: 6px;
                font: 13px 'Helvetica Neue', Arial, Helvetica, sans-serif; white-space: nowrap; }
     #toggles div { display: inline-block; margin: 0 8px; }
+
+    /* time slider- code from https://developer.trimblemaps.com/maps-sdk/examples/create-a-time-slider/ */
+    .map-overlay {
+      font: 12px/20px system-ui, sans-serif;
+      position: absolute;
+      width: 25%;
+      top: 0;
+      left: 0;
+      padding: 10px;
+      z-index: 2;   /* above the p5 canvas */
+    }
+
+    .map-overlay .map-overlay-inner {
+      background-color: #fff;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+      border-radius: 3px;
+      padding: 10px;
+      margin-bottom: 10px;
+    }
+
+    .map-overlay h2 {
+      line-height: 24px;
+      display: block;
+      margin: 0 0 10px;
+    }
+
+    .map-overlay input {
+      background-color: transparent;
+      display: inline-block;
+      width: 100%;
+      position: relative;
+      margin: 0;
+      cursor: ew-resize;
+    }
+
+    /* all years checkbox */
+    .map-overlay input[type="checkbox"] {
+      width: auto;
+      cursor: pointer;
+      margin-right: 4px;
+    }
+
+    /* legend moved inside slider box  */
+    .map-overlay .legend { margin-top: 10px; }
+    .map-overlay .legend .dot {
+      display: inline-block;
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      margin-right: 8px;
+      vertical-align: middle;
+    }
   </style>
 </head>
 <body>
@@ -30,6 +82,22 @@
     }
 </style>
 <div id="map"></div>
+
+<div class="map-overlay top">
+  <div class="map-overlay-inner">
+    <h2>Cyclist collisions in Toronto</h2>
+    <label id="year" for="slider">Year: 2014</label>
+    <input id="slider" type="range" min="2014" max="2026" step="1" value="2014" />
+    <label><input id="allYears" type="checkbox" />show all years</label>
+    <div id="legend" class="legend">
+      <div><span class="dot" style="background: rgb(0, 60, 255);"></span>before the bike lane was installed</div>
+      <div><span class="dot" style="background: rgb(230, 0, 0);"></span>after the bike lane was installed</div>
+      <div><span class="dot" style="background: rgb(235, 235, 235); border: 1px solid #999;"></span>no bike lane</div>
+      <div><em>brighter where crashes pile up</em></div>
+    </div>
+  </div>
+</div>
+
 <script>
 
 
@@ -41,12 +109,29 @@ const myMap = new maplibregl.Map({
 });
 myMap.addControl(new maplibregl.NavigationControl());
 
+// remember when the map has finished loading, so setup() knows whether it can add the popups yet
+//map was breaking, claude helped fix this for me. modified map to keep loooking instead of checking load status once
+let mapLoaded = false;
+myMap.on('load', () => { mapLoaded = true; });
+
 function latLngToPixel(lat, lng) { return myMap.project([lng, lat]); }
 function pixelToLatLng(x, y)     { const ll = myMap.unproject([x, y]); return { lat: ll.lat, lng: ll.lng }; }
 
 let crashes;
 let bikeNetwork;
 let toggles = {};   // one checkbox per bike lane type
+let selectedYear = 2014;   // the year the slider is on: only crashes from this year are shown
+let allYears = false;      // true when "show all years" is ticked: the slider is ignored
+
+function filterBy(year) {
+  selectedYear = year;
+  updatePopupFilter();   // popups only for this year's crashes
+  redraw();              // p5 dots only for this year's crashes
+
+  // Set the label to the year (the data stops at the end of September 2026)
+  if (allYears) document.getElementById('year').textContent = 'All years: 2014 to September 2026';
+  else document.getElementById('year').textContent = 'Year: ' + (year === 2026 ? '2026 (January to September)' : year);
+}
 
 // bike lane colors
 const laneColours = {
@@ -92,15 +177,34 @@ function setup() {
     box.parent(bar);
     box.changed(() => {
       redraw();
-      updatePopupFilter();   // hidden crash dont open popup
+      updatePopupFilter();   // hidden crashes shouldn't open popups either
     });
     // line under boxes so it doubles as legend
     if (laneColours[key]) box.style('border-bottom', '3px solid rgb(' + laneColours[key].join(',') + ')');
     toggles[key] = box; //code from claude and stack overflow
   }
 
-  if (myMap.loaded()) addPopups();
-  else myMap.on('load', addPopups);
+  // "show all years" checkbox: ticked = every crash, and the slider is greyed out
+  const allBox = document.getElementById('allYears');
+  allBox.addEventListener('change', () => {
+    allYears = allBox.checked;
+    document.getElementById('slider').disabled = allYears;
+    filterBy(selectedYear);
+  });
+
+  // start on whatever the slider and checkbox show (Firefox keeps them when you refresh)
+  allYears = allBox.checked;
+  document.getElementById('slider').disabled = allYears;
+  filterBy(parseInt(document.getElementById('slider').value, 10));
+
+  // the slider works as soon as the data is loaded, without waiting for the map
+  document.getElementById('slider').addEventListener('input', (e) => {
+    const year = parseInt(e.target.value, 10);
+    filterBy(year);
+  });
+
+  if (mapLoaded) addPopups();
+  else myMap.once('load', addPopups);
 }
 
 // before or after: compare the crash year with the year the bike lane was installed
@@ -131,8 +235,9 @@ function addPopups() {
       'type': 'Feature',
       'properties': {
         'type': laneType(p),   // used to hide popups when a toggle is off
+        'year': Number(p.OCC_YEAR),   // used to filter against with the time slider
         'when': when,
-        // 1 = yes, 0 = no: used to count the overlapping crashes on click
+        // 1 = yes, 0 = no: used to count the overlapping crashes when you click
         'fatal':  p.FATALITIES > 0 ? 1 : 0,
         'injury': p.INJURY_COLLISIONS === 'YES' ? 1 : 0,
         'damage': p.PD_COLLISIONS === 'YES' ? 1 : 0
@@ -153,7 +258,7 @@ function addPopups() {
     }
   });
 
-  // Add a circle layer showing the places (invisible: p5 draw visible dots over)
+  // Add a circle layer showing the places (invisible: p5 draws the visible dots on top).
   myMap.addLayer({
     'id': 'places',
     'type': 'circle',
@@ -186,7 +291,8 @@ function addPopups() {
     const description =
       '<strong>' + count + (count === 1 ? ' crash' : ' crashes') + ' here</strong>' +
       '<p>' + before + ' before the bike lane was installed' +
-      '<br>' + after + ' after the bike lane was installed</p>' +
+      '<br>' + after + ' after the bike lane was installed' +
+      '<br>' + none + ' with no bike lane</p>' +
       '<p>' + fatal + ' fatal' +
       '<br>' + injury + ' with injuries' +
       '<br>' + damage + ' with property damage</p>';
@@ -197,14 +303,24 @@ function addPopups() {
       .addTo(myMap);
   });
 
+  // Set the popup filter to whatever year the slider is on now
+  filterBy(selectedYear);
 }
 
-// only let crashes whose lane type is ticked open popups
+// only let crashes whose lane type is ticked, from the slider's year, open popups
 function updatePopupFilter() {
   if (!myMap.getLayer('places')) return;
   const on = [];
-  for (const key in toggles) if (toggles[key].checked()) on.push(key); //claude help with this
-  myMap.setFilter('places', ['in', ['get', 'type'], ['literal', on]]);
+  for (const key in toggles) if (toggles[key].checked()) on.push(key);
+  if (allYears) {
+    // every year: filter by lane type only
+    myMap.setFilter('places', ['in', ['get', 'type'], ['literal', on]]);
+  } else {
+    myMap.setFilter('places', ['all',
+      ['in', ['get', 'type'], ['literal', on]],
+      ['==', ['get', 'year'], selectedYear]
+    ]);
+  }
 }
 
 function symbolSize() {
@@ -245,6 +361,7 @@ function draw() {
     if (drawn[p.EVENT_UNIQUE_ID]) continue;
     drawn[p.EVENT_UNIQUE_ID] = true;
     if (!toggles[laneType(p)].checked()) continue;   // if lane off
+    if (!allYears && Number(p.OCC_YEAR) !== selectedYear) continue;   // not the slider's year
     const lat = p.LAT_WGS84;
     const lng = p.LONG_WGS84;
     if (!lat || !lng) continue;   // crashes w no location
@@ -266,30 +383,8 @@ function draw() {
     ellipse(pos.x, pos.y, size, size);
   }
   }
-  blendMode(BLEND);  
-  drawLegend();
-}
-
-function drawLegend() {
-  const x = 20, y = 40;   
-  noStroke();
-  fill(255, 255, 255, 60);
-  rect(x - 10, y - 30, 340, 106, 6);
-  fill(255);
-  textSize(13);
-  text('Collisions involving cyclists- brighter where crashes pile up', x, y - 10);
-  fill(0, 60, 255, 200);
-  ellipse(x + 8, y + 12, 12, 12);
-  fill(255);
-  text('before the bike lane installation', x + 24, y + 16);
-  fill(230, 0, 0, 200);
-  ellipse(x + 8, y + 36, 12, 12);
-  fill(255);
-  text('after bike lane installation', x + 24, y + 40);
-  fill(235, 235, 235, 200);
-  ellipse(x + 8, y + 60, 12, 12);
-  fill(255);
-  text('no bike lane', x + 24, y + 64);
+  blendMode(BLEND);
+  // (the legend is now HTML inside the slider box, not drawn by p5)
 }
 
 function windowResized() {

@@ -370,16 +370,16 @@ function draw() {
     const b4aftr = beforeAfter(p);
     if (b4aftr === 0) {
     // Crashes before the bike lane glow blue
-    fill(0, 60, 255, 60);
+    fill(0, 60, 255, 70);
     ellipse(pos.x, pos.y, size + 4, size + 4);
   } else if (b4aftr === 1) {
     // Crashes after the bike lane glow red
-    fill(230, 0, 0, 60);
+    fill(230, 0, 0, 70);
     ellipse(pos.x, pos.y, size + 2, size + 2);
   } else {
     // Crashes on streets with no bike lane: white additive glow
     //since more, opacity turned down more, was overpowering other colors
-    fill(235, 235, 235, 40);
+    fill(235, 235, 235, 55);
     ellipse(pos.x, pos.y, size, size);
   }
   }

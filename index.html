@@ -1,7 +1,6 @@
 <!DOCTYPE html>
 <html>
 <head>
-    /* code from meteroite lab and adapted for this map*/
   <meta charset="utf-8">
   <title>Bike and pedestrian collisions on Toronto's cycling network</title>
   <link href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.0/dist/maplibre-gl.css" rel="stylesheet">
@@ -27,14 +26,13 @@
       padding: 10px;
       z-index: 2;   /* above the p5 canvas */
     }
-  /* legend main */
+
     .map-overlay .map-overlay-inner {
-  background-color: rgba(58,67,90, 0.5);
-  color: white;
-  box-shadow: 0 1px 2px rgba(58.67.90, 0.5);
-  border-radius: 3px;
-  padding: 10px;
-  margin-bottom: 10px;
+      background-color: rgba(71, 84, 119, 0.5;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+      border-radius: 3px;
+      padding: 10px;
+      margin-bottom: 10px;
     }
 
     .map-overlay h2 {
@@ -58,8 +56,6 @@
       cursor: pointer;
       margin-right: 4px;
     }
-
-    /* legend moved inside slider box  */
     .map-overlay .legend { margin-top: 10px; }
     .map-overlay .legend .dot {
       display: inline-block;
@@ -91,8 +87,7 @@
     <label id="year" for="slider">Year: 2014</label>
     <input id="slider" type="range" min="2014" max="2026" step="1" value="2014" />
     <label><input id="allYears" type="checkbox" />show all years</label>
-    <br><label><input id="corridor" type="checkbox" />show Bloor, Yonge, University, Queen's Park and Avenue Rd - streets where
-    bike lane removal underway to improve traffic </label>
+    <br><label><input id="corridor" type="checkbox" />show only Bloor, Yonge, University, Queen's Park and Avenue Rd</label>
     <div id="legend" class="legend">
       <div><span class="dot" style="background: rgb(0, 60, 255);"></span>before the bike lane was installed</div>
       <div><span class="dot" style="background: rgb(230, 0, 0);"></span>after the bike lane was installed</div>
@@ -104,7 +99,7 @@
 
 <script>
 
-//back to meteorite code
+
 const myMap = new maplibregl.Map({
   container: 'map',
   center: [-79.39, 43.70],
@@ -113,37 +108,22 @@ const myMap = new maplibregl.Map({
 });
 myMap.addControl(new maplibregl.NavigationControl());
 
-// remember when the map has finished loading, so setup() knows whether it can add the popups yet. kept getting 'not finished loading' error
-//map was breaking, claude helped fix this for me. 
-let mapLoaded = false;
-myMap.on('load', () => { mapLoaded = true; });
-
 function latLngToPixel(lat, lng) { return myMap.project([lng, lat]); }
-function pixelToLatLng(x, y)     { const ll = myMap.unproject([x, y]); return { lat: ll.lat, lng: ll.lng }; }
 
 let crashes;
 let bikeNetwork;
-let toggles = {};   // one checkbox per bike lane type
-let selectedYear = 2014;   // the year the slider is on: only crashes from this year are shown
-let allYears = true;      // true when "show all years" is ticked: the slider is ignored
-let corridorOn = false;    // true when the corridor checkbox is ticked: only corridor streets are shown
+let crashList = [];        // each crash once, only the ones with a location
+let corridorCrashes = {};  // ids of the crashes on a corridor street
+let toggles = {};          // one checkbox per bike lane type
 
-// streets in the corridor that toronto wants to remove bike lanes for
+// the controls in the slider box
+const slider = document.getElementById('slider');
+const allYears = document.getElementById('allYears');
+const corridor = document.getElementById('corridor');
+
+// streets w bike labes city of toronto wants to remove
 const corridorStreets = ['Bloor St W', 'Bloor St E', 'Yonge St', 'University Ave',
                          "Queen's Park", "Queen's Park Cres", 'Avenue Rd'];
-function onCorridor(name) { return corridorStreets.includes(name); }
-  //create empty obj for looking up crashes on the corridor streets to filter when box checked
-let corridorCrashes = {};  // EVENT_UNIQUE_ID -> true for crashes joined to a corridor street
-
-function filterBy(year) {
-  selectedYear = year;
-  updatePopupFilter();   // popups only for this year's crashes
-  redraw();              // p5 dots only for this year's crashes
-
-  // Set the label to the year (the data stops at the end of September 2026)
-  if (allYears) document.getElementById('year').textContent = 'All years: 2014 to September 2026';
-  else document.getElementById('year').textContent = 'Year: ' + (year === 2026 ? '2026 (January to September)' : year);
-}
 
 // bike lane colors
 const laneColours = {
@@ -153,7 +133,7 @@ const laneColours = {
   sharrows:   [196,73,0]    // orange
 };
 
-// which bike lane type a crash was on. original data has 17 types, this filters to 4 main types
+// which bike lane type a crash was on. original data has 17 types, joined here to 4
 function laneType(p) {
   const t = p.INFRA_HIGHORDER;
   if (!t) return 'none';
@@ -184,170 +164,93 @@ function setup() {
     sharrows:   'shared lane',
     none:       'no bike lane'
   };
-  //p5.js book help, move thru bike type labels obj
   for (const key in labels) {
-    const box = createCheckbox(labels[key], true);   // checked by default, all visible on page load
+    const box = createCheckbox(labels[key], true);   // checked by default
     box.parent(bar);
-    box.changed(() => {
-      redraw();
-      updatePopupFilter();   // hidden crashes shouldn't open popups either. 
-    });
+    box.changed(() => redraw());
     // line under boxes so it doubles as legend
     if (laneColours[key]) box.style('border-bottom', '3px solid rgb(' + laneColours[key].join(',') + ')');
     toggles[key] = box; //code from claude and stack overflow
   }
 
-  // a crash near an intersection is joined to several segments: if any of them is on the corridor, it counts
+  // crashes near an intersection were joined to 2-4 segments: keep each one only once
+  const added = {};
   for (let i = 0; i < crashes.features.length; i++) {
     const p = crashes.features[i].properties;
-    if (onCorridor(p.STREET_NAME)) corridorCrashes[p.EVENT_UNIQUE_ID] = true;
+    if (corridorStreets.includes(p.STREET_NAME)) corridorCrashes[p.EVENT_UNIQUE_ID] = true;
+    if (added[p.EVENT_UNIQUE_ID]) continue;
+    if (!p.LAT_WGS84 || !p.LONG_WGS84) continue;   // crashes w no location
+    added[p.EVENT_UNIQUE_ID] = true;
+    crashList.push(p);
   }
 
-  // corridor checkbox: ticked = only the corridor streets and their crashes are shown
-  //claude assist to troubleshoot and help with filtering only to corridor streets, since street names not linked to crashes
-  const corridorBox = document.getElementById('corridor');
-  const setCorridor = () => {
-    corridorOn = corridorBox.checked;
-    redraw();
-    updatePopupFilter();
-  };
-  corridorBox.addEventListener('change', setCorridor);
-  setCorridor(); 
+  slider.addEventListener('input', updateYear);
+  allYears.addEventListener('change', updateYear);
+  corridor.addEventListener('change', () => redraw());
+  myMap.on('click', showPopup);
+  updateYear();
+}
 
-  // "show all years" checkbox: ticked = every crash, and the slider is greyed out
-  //from expl lab 2
-  const allBox = document.getElementById('allYears');
-  allBox.addEventListener('change', () => {
-    allYears = allBox.checked;
-    document.getElementById('slider').disabled = allYears;
-    filterBy(selectedYear);
-  });
+// change the label to match the slider, then redraw the dots
+function updateYear() {
+  slider.disabled = allYears.checked;
+  let label = 'Year: ' + slider.value;
+  if (slider.value === '2026') label = 'Year: 2026 (January to September)';
+  if (allYears.checked) label = 'All years: 2014 to September 2026';
+  document.getElementById('year').textContent = label;
+  redraw();
+}
 
-  // start on whatever the slider and checkbox show
-  allYears = allBox.checked;
-  document.getElementById('slider').disabled = allYears;
-  filterBy(parseInt(document.getElementById('slider').value, 10));
-
-  // makes slider work, runs when slider moves, updates filter to year
-  document.getElementById('slider').addEventListener('input', (e) => {
-    const year = parseInt(e.target.value, 10);
-    filterBy(year);
-  });
-
-  if (mapLoaded) addPopups();
-  else myMap.once('load', addPopups);
+// should this crash be on the map right now? checks the boxes and the slider
+function isShown(p) {
+  if (!toggles[laneType(p)].checked()) return false;   // lane off
+  if (!allYears.checked && Number(p.OCC_YEAR) !== Number(slider.value)) return false;   // not the slider's year
+  if (corridor.checked && !corridorCrashes[p.EVENT_UNIQUE_ID]) return false;   // not on the corridor
+  return true;
 }
 
 // before or after: compare the crash year with the year the bike lane was installed
 // (0 = before, 1 = after, null = the crash wasn't on a bike lane)
+//tried to do this in qgis but add row was being weird
 function beforeAfter(p) {
   if (!p.STREET_NAME) return null;
   if (Number(p.OCC_YEAR) < p.INSTALLED) return 0;
   return 1;
 }
 
-// ---- Popups on click
-// p5 does glow, maplibre cant see them. invisible circle layer runs popups, added on top
-//solution from claude adn stack overflow. p5 only draws, got stuck here on how to add popups on click. claude help with invisible overlayer answer, i implemented w help
-function addPopups() {
-  const features = [];
-  const added = {};   // one popup point per crash, like the dots
-  for (let i = 0; i < crashes.features.length; i++) {
-    const p = crashes.features[i].properties;
-    if (added[p.EVENT_UNIQUE_ID]) continue;
-    added[p.EVENT_UNIQUE_ID] = true;
-    if (!p.LAT_WGS84 || !p.LONG_WGS84) continue;
-    // 'before', 'after', or 'none' (no bike lane): used to count crashes when you click
+// popup on click: count the crashes whose dot is under the mouse
+//solution from claude. 
+function showPopup(e) {
+  let count = 0, before = 0, after = 0, none = 0, fatal = 0, injury = 0, damage = 0;
+  for (let i = 0; i < crashList.length; i++) {
+    const p = crashList[i];
+    if (!isShown(p)) continue;
+    const pos = latLngToPixel(p.LAT_WGS84, p.LONG_WGS84);
+    if (dist(e.point.x, e.point.y, pos.x, pos.y) > symbolSize() / 2) continue;   // not under the mouse
+    count++;
     const b4aftr = beforeAfter(p);
-    let when = 'none';
-    if (b4aftr === 0) when = 'before';
-    if (b4aftr === 1) when = 'after';
-    features.push({
-      'type': 'Feature',
-      'properties': {
-        'type': laneType(p),   // used to hide popups when a toggle is off
-        'year': Number(p.OCC_YEAR),   // used to filter against with the time slider
-        'corridor': corridorCrashes[p.EVENT_UNIQUE_ID] ? 1 : 0,   // 1 = on a corridor street
-        'when': when,
-        // 1 = yes, 0 = no: used to count the overlapping crashes when you click
-        'fatal':  p.FATALITIES > 0 ? 1 : 0,
-        'injury': p.INJURY_COLLISIONS === 'YES' ? 1 : 0,
-        'damage': p.PD_COLLISIONS === 'YES' ? 1 : 0
-      },
-      'geometry': {
-        'type': 'Point',
-        'coordinates': [p.LONG_WGS84, p.LAT_WGS84]
-      }
-    });
+    if (b4aftr === 0) before++;
+    else if (b4aftr === 1) after++;
+    else none++;
+    if (p.FATALITIES > 0) fatal++;
+    if (p.INJURY_COLLISIONS === 'YES') injury++;
+    if (p.PD_COLLISIONS === 'YES') damage++;
   }
+  if (count === 0) return;
 
-  myMap.addSource('places', {
-    'type': 'geojson',
-    'generateId': true,
-    'data': {
-      'type': 'FeatureCollection',
-      'features': features
-    }
-  });
+  const description =
+    '<strong>' + count + (count === 1 ? ' crash' : ' crashes') + ' here</strong>' +
+    '<p>' + before + ' before the bike lane was installed' +
+    '<br>' + after + ' after the bike lane was installed' +
+    '<br>' + none + ' with no bike lane</p>' +
+    '<p>' + fatal + ' fatal' +
+    '<br>' + injury + ' with injuries' +
+    '<br>' + damage + ' with property damage</p>';
 
-  // Add a circle layer showing the places (invisible: p5 draws the visible dots on top).
-  myMap.addLayer({
-    'id': 'places',
-    'type': 'circle',
-    'source': 'places',
-    'paint': {
-      'circle-color': '#fc00e4',
-      'circle-opacity': 0,
-      // match the p5 dot size, which grows with zoom
-      'circle-radius': ['interpolate', ['linear'], ['zoom'], 9, 4, 17, 11]
-    }
-  });
-
-  // when click happens open opoup with location w description from properties
-  myMap.on('click', 'places', (e) => {
-    // Copy coordinates array.
-    const coordinates = e.features[0].geometry.coordinates.slice();
-    // e.features holds every crash under the mouse, so its length is how many dots overlap there
-    const count = e.features.length;
-    // add up the overlapping crashes: before/after installation, and how bad they were
-    let before = 0, after = 0, none = 0, fatal = 0, injury = 0, damage = 0;
-    for (let i = 0; i < count; i++) {
-      const c = e.features[i].properties;
-      if (c.when === 'before') before++;
-      if (c.when === 'after') after++;
-      if (c.when === 'none') none++;
-      fatal  += c.fatal;
-      injury += c.injury;
-      damage += c.damage;
-    }
-    const description =
-      '<strong>' + count + (count === 1 ? ' crash' : ' crashes') + ' here</strong>' +
-      '<p>' + before + ' before the bike lane was installed' +
-      '<br>' + after + ' after the bike lane was installed' +
-      '<br>' + none + ' with no bike lane</p>' +
-      '<p>' + fatal + ' fatal' +
-      '<br>' + injury + ' with injuries' +
-      '<br>' + damage + ' with property damage</p>';
-
-    new maplibregl.Popup()
-      .setLngLat(coordinates)
-      .setHTML(description)
-      .addTo(myMap);
-  });
-
-  // Set the popup filter to whatever year the slider is on now
-  filterBy(selectedYear);
-}
-
-// only let crashes whose lane type is ticked, from the slider's year, open popups
-function updatePopupFilter() {
-  if (!myMap.getLayer('places')) return;
-  const on = [];
-  for (const key in toggles) if (toggles[key].checked()) on.push(key);
-  const rules = ['all', ['in', ['get', 'type'], ['literal', on]]];
-  if (!allYears) rules.push(['==', ['get', 'year'], selectedYear]);
-  if (corridorOn) rules.push(['==', ['get', 'corridor'], 1]);
-  myMap.setFilter('places', rules);
+  new maplibregl.Popup()
+    .setLngLat(e.lngLat)
+    .setHTML(description)
+    .addTo(myMap);
 }
 
 function symbolSize() {
@@ -361,11 +264,12 @@ function draw() {
   noFill();
   strokeWeight(2);
   for (let i = 0; i < bikeNetwork.features.length; i++) {
-    const type = laneType(bikeNetwork.features[i].properties);
+    const p = bikeNetwork.features[i].properties;
+    const type = laneType(p);
     if (!toggles[type].checked()) continue;
-    if (corridorOn && !onCorridor(bikeNetwork.features[i].properties.STREET_NAME)) continue;   // not a corridor street
+    if (corridor.checked && !corridorStreets.includes(p.STREET_NAME)) continue;
     const c = laneColours[type];
-    stroke(c[0] * 0.90, c[1] * 0.90, c[2] * 0.90);
+    stroke(c[0] * 0.75, c[1] * 0.75, c[2] * 0.75);
     const lines = bikeNetwork.features[i].geometry.coordinates;
     //bike lanes split sometimes into multiple in data. this gets list of lines and loops through to draw as continuous network
     for (let j = 0; j < lines.length; j++) {
@@ -381,39 +285,29 @@ function draw() {
   const bounds = myMap.getBounds();
   const size = symbolSize();
   noStroke();
-  
+
   blendMode(ADD);
-  const drawn = {};   // crashes near an intersection were joined to 2-4 segments: draw each one only once
-  for (let i = 0; i < crashes.features.length; i++) {
-    const p = crashes.features[i].properties;
-    if (drawn[p.EVENT_UNIQUE_ID]) continue;
-    drawn[p.EVENT_UNIQUE_ID] = true;
-    if (!toggles[laneType(p)].checked()) continue;   // if lane off
-    if (!allYears && Number(p.OCC_YEAR) !== selectedYear) continue;   // not the slider's year
-    if (corridorOn && !corridorCrashes[p.EVENT_UNIQUE_ID]) continue;   // not on the corridor  
-    const lat = p.LAT_WGS84;
-    const lng = p.LONG_WGS84;
-    if (!lat || !lng) continue;   // crashes w no location
-    if (!bounds.contains([lng, lat])) continue;
-    const pos = latLngToPixel(lat, lng);
+  for (let i = 0; i < crashList.length; i++) {
+    const p = crashList[i];
+    if (!isShown(p)) continue;
+    if (!bounds.contains([p.LONG_WGS84, p.LAT_WGS84])) continue;
+    const pos = latLngToPixel(p.LAT_WGS84, p.LONG_WGS84);
     const b4aftr = beforeAfter(p);
     if (b4aftr === 0) {
-    // Crashes before the bike lane glow blue
-    fill(0, 60, 255, 60);
-    ellipse(pos.x, pos.y, size + 4, size + 4);
-  } else if (b4aftr === 1) {
-    // Crashes after the bike lane glow red
-    fill(230, 0, 0, 60);
-    ellipse(pos.x, pos.y, size + 2, size + 2);
-  } else {
-    // Crashes on streets with no bike lane: white additive glow
-    //since more, opacity turned down more, was overpowering other colors
-    fill(235, 235, 235, 40);
-    ellipse(pos.x, pos.y, size, size);
+      // Crashes before the bike lane glow blue
+      fill(0, 60, 255, 60);
+      ellipse(pos.x, pos.y, size + 4, size + 4);
+    } else if (b4aftr === 1) {
+      // Crashes after the bike lane glow red
+      fill(230, 0, 0, 60);
+      ellipse(pos.x, pos.y, size + 2, size + 2);
+    } else {
+      // Crashes on streets with no bike lane: white additive glow
+      //since more, opacity turned down more, was overpowering other colors
+      fill(235, 235, 235, 40);
+      ellipse(pos.x, pos.y, size, size);
+    }
   }
-  }
-  blendMode(BLEND);
-  // (the legend is now HTML inside the slider box, not drawn by p5)
 }
 
 function windowResized() {

@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html>
 <head>
+    /* code from meteroite lab and adapted for this map*/
   <meta charset="utf-8">
   <title>Bike and pedestrian collisions on Toronto's cycling network</title>
   <link href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.0/dist/maplibre-gl.css" rel="stylesheet">
@@ -26,7 +27,7 @@
       padding: 10px;
       z-index: 2;   /* above the p5 canvas */
     }
-
+  /* legend main */
     .map-overlay .map-overlay-inner {
   background-color: rgba(58,67,90, 0.5);
   color: white;
@@ -103,7 +104,7 @@
 
 <script>
 
-
+//back to meteorite code
 const myMap = new maplibregl.Map({
   container: 'map',
   center: [-79.39, 43.70],
@@ -112,8 +113,8 @@ const myMap = new maplibregl.Map({
 });
 myMap.addControl(new maplibregl.NavigationControl());
 
-// remember when the map has finished loading, so setup() knows whether it can add the popups yet
-//map was breaking, claude helped fix this for me. modified map to keep loooking instead of checking load status once
+// remember when the map has finished loading, so setup() knows whether it can add the popups yet. kept getting 'not finished loading' error
+//map was breaking, claude helped fix this for me. 
 let mapLoaded = false;
 myMap.on('load', () => { mapLoaded = true; });
 
@@ -124,13 +125,14 @@ let crashes;
 let bikeNetwork;
 let toggles = {};   // one checkbox per bike lane type
 let selectedYear = 2014;   // the year the slider is on: only crashes from this year are shown
-let allYears = false;      // true when "show all years" is ticked: the slider is ignored
+let allYears = true;      // true when "show all years" is ticked: the slider is ignored
 let corridorOn = false;    // true when the corridor checkbox is ticked: only corridor streets are shown
 
-// streets in the corridor (names as they are in the bike lane data)
+// streets in the corridor that toronto wants to remove bike lanes for
 const corridorStreets = ['Bloor St W', 'Bloor St E', 'Yonge St', 'University Ave',
                          "Queen's Park", "Queen's Park Cres", 'Avenue Rd'];
 function onCorridor(name) { return corridorStreets.includes(name); }
+  //create empty obj for looking up crashes on the corridor streets to filter when box checked
 let corridorCrashes = {};  // EVENT_UNIQUE_ID -> true for crashes joined to a corridor street
 
 function filterBy(year) {
@@ -151,7 +153,7 @@ const laneColours = {
   sharrows:   [196,73,0]    // orange
 };
 
-// which bike lane type a crash was on. original data has 17 types, joined here to 4
+// which bike lane type a crash was on. original data has 17 types, this filters to 4 main types
 function laneType(p) {
   const t = p.INFRA_HIGHORDER;
   if (!t) return 'none';
@@ -182,12 +184,13 @@ function setup() {
     sharrows:   'shared lane',
     none:       'no bike lane'
   };
+  //p5.js book help, move thru bike type labels obj
   for (const key in labels) {
-    const box = createCheckbox(labels[key], true);   // checked by default
+    const box = createCheckbox(labels[key], true);   // checked by default, all visible on page load
     box.parent(bar);
     box.changed(() => {
       redraw();
-      updatePopupFilter();   // hidden crashes shouldn't open popups either
+      updatePopupFilter();   // hidden crashes shouldn't open popups either. 
     });
     // line under boxes so it doubles as legend
     if (laneColours[key]) box.style('border-bottom', '3px solid rgb(' + laneColours[key].join(',') + ')');
@@ -201,6 +204,7 @@ function setup() {
   }
 
   // corridor checkbox: ticked = only the corridor streets and their crashes are shown
+  //claude assist to troubleshoot and help with filtering only to corridor streets, since street names not linked to crashes
   const corridorBox = document.getElementById('corridor');
   const setCorridor = () => {
     corridorOn = corridorBox.checked;
@@ -208,9 +212,10 @@ function setup() {
     updatePopupFilter();
   };
   corridorBox.addEventListener('change', setCorridor);
-  setCorridor();   // Firefox keeps the tick when you refresh
+  setCorridor(); 
 
   // "show all years" checkbox: ticked = every crash, and the slider is greyed out
+  //from expl lab 2
   const allBox = document.getElementById('allYears');
   allBox.addEventListener('change', () => {
     allYears = allBox.checked;
@@ -223,7 +228,7 @@ function setup() {
   document.getElementById('slider').disabled = allYears;
   filterBy(parseInt(document.getElementById('slider').value, 10));
 
-  // the slider works as soon as the data is loaded, without waiting for the map
+  // makes slider work, runs when slider moves, updates filter to year
   document.getElementById('slider').addEventListener('input', (e) => {
     const year = parseInt(e.target.value, 10);
     filterBy(year);
@@ -243,7 +248,7 @@ function beforeAfter(p) {
 
 // ---- Popups on click
 // p5 does glow, maplibre cant see them. invisible circle layer runs popups, added on top
-//solution from claude adn stack overflow
+//solution from claude adn stack overflow. p5 only draws, got stuck here on how to add popups on click. claude help with invisible overlayer answer, i implemented w help
 function addPopups() {
   const features = [];
   const added = {};   // one popup point per crash, like the dots
